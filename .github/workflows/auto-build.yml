@@ -249,7 +249,7 @@ jobs:
               logging.info("Attempting %s for %s version %s", provider, package, version)
               try:
                   download_arch = "arm64-v8a" if app == "instagram" else "universal"
-        result, resolved, candidates = downloader.download_platform(app, provider, "", "", arch=download_arch, override_version=version)
+                  result, resolved, candidates = downloader.download_platform(app, provider, "", "", arch=download_arch, override_version=version)
                   if result and result.is_file() and result.stat().st_size > 1_000_000:
                       if resolved != version:
                           raise RuntimeError(f"Provider returned {resolved!r}, expected {version!r}")
