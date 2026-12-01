@@ -67,9 +67,14 @@ jobs:
             patch_tag="$(gh release list --repo "$repo_owner" --limit 100 --json tagName,isPrerelease,publishedAt --jq '[.[] | select(.isPrerelease == false)] | sort_by(.publishedAt) | last | .tagName')"
             test -n "$patch_tag"
             test "$patch_tag" != "null"
-            jq --arg app "$app" --arg version "$version" --arg repo "$repo" --arg slug "$repo_slug" --arg tag "$patch_tag"               '.[$app] = {app_version:$version,patch_repo:$repo,patch_name:$slug,patch_tag:$tag}' desired.json > desired.tmp
+            # Track the source branch commit as well as its release tag. Patch
+            # repositories can change their patch list/code without publishing a new release.
+            patch_commit="$(gh api "repos/$repo_owner/commits?per_page=1" --jq '.[0].sha')"
+            test -n "$patch_commit"
+            test "$patch_commit" != "null"
+            jq --arg app "$app" --arg version "$version" --arg repo "$repo" --arg slug "$repo_slug" --arg tag "$patch_tag" --arg commit "$patch_commit"               '.[$app] = {app_version:$version,patch_repo:$repo,patch_name:$slug,patch_tag:$tag,patch_commit:$commit}' desired.json > desired.tmp
             mv desired.tmp desired.json
-            echo "$app: compatible app version $version; patches $patch_tag"
+            echo "$app: compatible app version $version; patches $patch_tag; source commit $patch_commit"
           done < <(jq -r 'keys[]' apps.json)
 
           BUILD=false
@@ -77,9 +82,11 @@ jobs:
           for app in youtube reddit photos instagram gboard; do
             new_version="$(jq -r --arg a "$app" '.[$a].app_version' desired.json)"
             new_tag="$(jq -r --arg a "$app" '.[$a].patch_tag' desired.json)"
+            new_commit="$(jq -r --arg a "$app" '.[$a].patch_commit' desired.json)"
             old_version="$(jq -r --arg a "$app" '.[$a].app_version // empty' old-manifest.json)"
             old_tag="$(jq -r --arg a "$app" '.[$a].patch_tag // empty' old-manifest.json)"
-            if [[ "$new_version" != "$old_version" || "$new_tag" != "$old_tag" ]]; then
+            old_commit="$(jq -r --arg a "$app" '.[$a].patch_commit // empty' old-manifest.json)"
+            if [[ "$new_version" != "$old_version" || "$new_tag" != "$old_tag" || "$new_commit" != "$old_commit" ]]; then
               BUILD=true
             fi
             # Keep the last successfully published app version unless this app itself has a new compatible version.
@@ -91,7 +98,8 @@ jobs:
             repo="$(jq -r --arg a "$app" '.[$a].patch_repo' desired.json)"
             tag="$new_tag"
             filename="${app}-${patch_name}-${tag}.apk"
-            MANIFEST="$(jq -c --arg a "$app" --arg version "$selected_version" --arg repo "$repo" --arg patch_name "$patch_name" --arg tag "$tag" --arg filename "$filename"               '.[$a] = {app_version:$version,patch_repo:$repo,patch_name:$patch_name,patch_tag:$tag,filename:$filename}' <<< "$MANIFEST")"
+            patch_commit="$(jq -r --arg a "$app" '.[$a].patch_commit' desired.json)"
+            MANIFEST="$(jq -c --arg a "$app" --arg version "$selected_version" --arg repo "$repo" --arg patch_name "$patch_name" --arg tag "$tag" --arg commit "$patch_commit" --arg filename "$filename"               '.[$a] = {app_version:$version,patch_repo:$repo,patch_name:$patch_name,patch_tag:$tag,patch_commit:$commit,filename:$filename}' <<< "$MANIFEST")"
           done
 
           echo "build=$BUILD" >> "$GITHUB_OUTPUT"
