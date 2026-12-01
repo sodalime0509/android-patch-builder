@@ -78,6 +78,10 @@ jobs:
           done < <(jq -r 'keys[]' apps.json)
 
           BUILD=false
+          # A manual run is an explicit request to rebuild, even when versions match.
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            BUILD=true
+          fi
           MANIFEST='{}'
           for app in youtube reddit photos instagram gboard; do
             new_version="$(jq -r --arg a "$app" '.[$a].app_version' desired.json)"
