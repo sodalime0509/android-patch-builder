@@ -235,7 +235,7 @@ jobs:
             "youtube":{"org":"google-inc","name":"youtube","type":"APK","arch":"universal","dpi":"nodpi","package":package,"version":""},
             "reddit":{"org":"redditinc","name":"reddit","type":"BUNDLE","arch":"universal","dpi":"120-640dpi","package":package,"version":""},
             "photos":{"org":"google-inc","name":"photos","type":"BUNDLE","arch":"universal","dpi":"120-640dpi","package":package,"version":""},
-            "instagram":{"org":"instagram","name":"instagram-instagram","type":"BUNDLE","arch":"universal","dpi":"120-640dpi","package":package,"version":""},
+            "instagram":{"org":"instagram","name":"instagram-instagram","type":"BUNDLE","arch":"arm64-v8a","dpi":"480-640dpi","package":package,"version":""},
             "gboard":{"org":"google-inc","name":"gboard","type":"BUNDLE","arch":"arm64-v8a","dpi":"nodpi","package":package,"version":""}
           }
           if app not in configs or configs[app]["package"] != package:
@@ -248,7 +248,8 @@ jobs:
           for provider in ("apkmirror","apkpure","aptoide","uptodown","apkcombo","apkfab"):
               logging.info("Attempting %s for %s version %s", provider, package, version)
               try:
-                  result, resolved, candidates = downloader.download_platform(app, provider, "", "", arch="universal", override_version=version)
+                  download_arch = "arm64-v8a" if app == "instagram" else "universal"
+        result, resolved, candidates = downloader.download_platform(app, provider, "", "", arch=download_arch, override_version=version)
                   if result and result.is_file() and result.stat().st_size > 1_000_000:
                       if resolved != version:
                           raise RuntimeError(f"Provider returned {resolved!r}, expected {version!r}")
@@ -296,7 +297,13 @@ jobs:
           done
           java -jar "$MORPHE_JAR" patch --patches "$PATCHES" --keystore signing.jks \
             --keystore-password "$KEYSTORE_PASSWORD" --keystore-entry-alias "$KEY_ALIAS" \
-            --keystore-entry-password "$KEY_PASSWORD" --out "output/$OUTPUT_NAME" "$INPUT_APK"
+            --keystore-entry-password "$KEY_PASSWORD" --out "output/$OUTPUT_NAME" "$INPUT_APK" 2>&1 | tee patch.log
+          applied="$(sed -nE 's/.*Applying ([0-9]+) patches.*/\1/p' patch.log | tail -n1)"
+          if [[ ! "$applied" =~ ^[0-9]+$ || "$applied" -eq 0 ]]; then
+            echo "::error::Morphe applied zero patches; refusing to publish an unpatched APK."
+            exit 1
+          fi
+          echo "Verified patch count: $applied"
           test -s "output/$OUTPUT_NAME"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "output/$OUTPUT_NAME"
           sha256sum "output/$OUTPUT_NAME" > "output/$OUTPUT_NAME.sha256"
