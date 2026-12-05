@@ -249,7 +249,7 @@ jobs:
               folder.mkdir(parents=True, exist_ok=True)
               (folder / f"{app}.json").write_text(json.dumps(configs[app], indent=2))
           failures = []
-          for provider in ("apkmirror","apkpure","aptoide","uptodown","apkcombo","apkfab"):
+          for provider in ("apkmirror","apkpure","aptoide","uptodown","apkcombo","apkfab","androidapksbox"):
               logging.info("Attempting %s for %s version %s", provider, package, version)
               try:
                   download_arch = "arm64-v8a" if app in ("instagram", "reddit") else "universal"
