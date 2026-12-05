@@ -244,7 +244,7 @@ jobs:
           }
           if app not in configs or configs[app]["package"] != package:
               raise SystemExit(f"Unknown app/package mapping: {app}/{package}")
-          for provider in ("apkmirror","apkpure","aptoide","uptodown","apkcombo","apkfab"):
+          for provider in ("apkmirror","apkpure","aptoide","uptodown","apkcombo","apkfab","androidapksbox"):
               folder = root / "apps" / provider
               folder.mkdir(parents=True, exist_ok=True)
               (folder / f"{app}.json").write_text(json.dumps(configs[app], indent=2))
