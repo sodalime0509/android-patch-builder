@@ -224,7 +224,7 @@ jobs:
           workspace = Path.cwd()
           root = Path(os.environ["UPSTREAM_DOWNLOADER"])
           sys.path.insert(0, str(root))
-          from src import downloader, apkpure, session, flaresolverr, apkmirror
+          from src import downloader, apkpure, session, flaresolverr, apkmirror, utils
           import time, zipfile
 
           # Keep the browser identity returned by FlareSolverr in the same
@@ -254,7 +254,7 @@ jobs:
                   return original_download_resource(url, name)
               from pathlib import Path
               import re
-              target = Path(name) if name else Path(re.sub(r"[^A-Za-z0-9._-]", "_", url.rsplit("/", 1)[-1].split("?", 1)[0]) or "download.apkm")
+              target = Path(name) if name else None
               last_error = None
               for attempt in range(1, 4):
                   try:
@@ -266,6 +266,8 @@ jobs:
                           },
                       )
                       response.raise_for_status()
+                      if target is None:
+                          target = Path(utils.extract_filename(response, fallback_url=response.url))
                       target.parent.mkdir(parents=True, exist_ok=True)
                       with target.open("wb") as output:
                           for chunk in response.iter_content(chunk_size=1024 * 64):
