@@ -193,7 +193,7 @@ jobs:
           artifact_start = workflow.index(artifact_marker)
           sha_line = "            output/" + filename_expr + ".sha256"
           sha_pos = workflow.index(sha_line, artifact_start) + len(sha_line)
-          metadata_line = "\\n            output/" + matrix_expr + "-build-metadata.json"
+          metadata_line = "\n            output/" + matrix_expr + "-build-metadata.json"
           if metadata_line.strip() not in workflow[artifact_start:]:
               workflow = workflow[:sha_pos] + metadata_line + workflow[sha_pos:]
 
