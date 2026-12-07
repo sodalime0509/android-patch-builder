@@ -229,3 +229,5 @@ jobs:
               result = json.load(response)
           print("Restored the known-good builder and deployed experimental fallback:", result["content"]["html_url"])
           PY
+
+# Trigger restoration and fallback deployment.
