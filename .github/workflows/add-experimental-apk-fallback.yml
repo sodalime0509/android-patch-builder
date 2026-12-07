@@ -37,14 +37,13 @@ jobs:
               raise SystemExit("Downloader import line mismatch; no change made.")
           workflow = workflow.replace(old_import, new_import, 1)
 
-          old_env = """          APP: ${{ matrix.name }}
-          VERSION: ${{ steps.selected.outputs.version }}
-          GH_TOKEN: ${{ github.token }}"""
-          new_env = """          APP: ${{ matrix.name }}
-          VERSION: ${{ steps.selected.outputs.version }}
-          PATCHES: ${{ steps.selected.outputs.patches }}
-          MORPHE_JAR: ${{ env.MORPHE_JAR }}
-          GH_TOKEN: ${{ github.token }}"""
+          matrix_expr = "$" + "{{ matrix.name }}"
+          version_expr = "$" + "{{ steps.selected.outputs.version }}"
+          patches_expr = "$" + "{{ steps.selected.outputs.patches }}"
+          jar_expr = "$" + "{{ env.MORPHE_JAR }}"
+          token_expr = "$" + "{{ github.token }}"
+          old_env = "          APP: " + matrix_expr + "\\n          VERSION: " + version_expr + "\\n          GH_TOKEN: " + token_expr
+          new_env = "          APP: " + matrix_expr + "\\n          VERSION: " + version_expr + "\\n          PATCHES: " + patches_expr + "\\n          MORPHE_JAR: " + jar_expr + "\\n          GH_TOKEN: " + token_expr
           if old_env not in workflow:
               raise SystemExit("Download-step environment mismatch; no change made.")
           workflow = workflow.replace(old_env, new_env, 1)
@@ -185,11 +184,13 @@ jobs:
           raise SystemExit("All providers failed: " + "; ".join(failures))'''
           workflow = workflow[:start] + new_logic + workflow[end:]
 
-          old_artifact_path = """            output/${{ steps.selected.outputs.filename }}.sha256
-          if-no-files-found: error"""
-          new_artifact_path = """            output/${{ steps.selected.outputs.filename }}.sha256
-            output/${{ matrix.name }}-build-metadata.json
-          if-no-files-found: error"""
+          filename_expr = "$" + "{{ steps.selected.outputs.filename }}"
+          matrix_expr = "$" + "{{ matrix.name }}"
+          old_artifact_path = "            output/" + filename_expr + "\\n            output/" + filename_expr + ".sha256\\n          if-no-files-found: error"
+          new_artifact_path = old_artifact_path.replace(
+              "          if-no-files-found: error",
+              "            output/" + matrix_expr + "-build-metadata.json\\n          if-no-files-found: error"
+          )
           if old_artifact_path not in workflow:
               raise SystemExit("Artifact upload paths not found; no change made.")
           workflow = workflow.replace(old_artifact_path, new_artifact_path, 1)
