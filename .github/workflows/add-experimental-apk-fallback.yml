@@ -189,14 +189,13 @@ jobs:
 
           filename_expr = "$" + "{{ steps.selected.outputs.filename }}"
           matrix_expr = "$" + "{{ matrix.name }}"
-          old_artifact_path = "            output/" + filename_expr + "\n            output/" + filename_expr + ".sha256\n          if-no-files-found: error"
-          new_artifact_path = old_artifact_path.replace(
-              "          if-no-files-found: error",
-              "            output/" + matrix_expr + "-build-metadata.json\n          if-no-files-found: error"
-          )
-          if old_artifact_path not in workflow:
-              raise SystemExit("Artifact upload paths not found; no change made.")
-          workflow = workflow.replace(old_artifact_path, new_artifact_path, 1)
+          artifact_marker = "      - uses: actions/upload-artifact@v4"
+          artifact_start = workflow.index(artifact_marker)
+          sha_line = "            output/" + filename_expr + ".sha256"
+          sha_pos = workflow.index(sha_line, artifact_start) + len(sha_line)
+          metadata_line = "\\n            output/" + matrix_expr + "-build-metadata.json"
+          if metadata_line.strip() not in workflow[artifact_start:]:
+              workflow = workflow[:sha_pos] + metadata_line + workflow[sha_pos:]
 
           manifest_start_marker = "          for app in youtube reddit photos instagram; do"
           manifest_end_marker = "rm -f dist/*-build-metadata.json"
