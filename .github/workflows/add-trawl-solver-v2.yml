@@ -72,3 +72,5 @@ jobs:
           request(api, "PUT", json.dumps(body).encode())
           print("Destination workflow updated with Trawl primary and FlareSolverr fallback.")
           PY
+
+# Trigger deployment helper.
