@@ -231,3 +231,5 @@ jobs:
           PY
 
 # Trigger restoration and fallback deployment.
+
+# Trigger restore from the known-good commit.
