@@ -1,6 +1,9 @@
 name: Deploy four-app builder to destination fork
 
 on:
+  push:
+    paths:
+      - .github/workflows/deploy-four-app-builder.yml
   workflow_dispatch:
 
 permissions:
