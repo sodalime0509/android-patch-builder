@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import base64, json, os, re
+          import ast, base64, json, os, re
           from pathlib import Path
           import urllib.error, urllib.request
 
@@ -66,16 +66,16 @@ jobs:
           apps_start = text.index(apps_marker) + len(apps_marker)
           apps_end = text.index("\n          JSON", apps_start)
           apps_source = re.sub(r",\s*$", "", text[apps_start:apps_end])
-          apps_json = json.loads(apps_source)
+          apps_json = ast.literal_eval(apps_source)
           if set(apps_json) != {"youtube", "reddit", "photos", "instagram"}:
               raise SystemExit("apps.json does not contain exactly the four requested apps.")
 
           config_marker = "configs = {\n"
           config_start = text.index(config_marker) + len(config_marker)
           config_end = text.index("\n          }", config_start)
-          config_source = re.sub(r",\s*$", "", text[config_start:config_end])
-          config_json = json.loads("{" + config_source + "\n}")
-          if set(config_json) != {"youtube", "reddit", "photos", "instagram"}:
+          config_source = text[config_start:config_end]
+          config_keys = set(re.findall(r'^\\s*"([^"]+)":\\s*\\{', config_source, re.M))
+          if config_keys != {"youtube", "reddit", "photos", "instagram"}:
               raise SystemExit("Downloader config does not contain exactly the four requested apps.")
 
           api = f"https://api.github.com/repos/{repo}/contents/{path}"
