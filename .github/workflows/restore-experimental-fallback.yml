@@ -33,7 +33,7 @@ jobs:
                   return json.load(response)
 
           current = get_json(api + "?ref=main")
-          known_good = get_json(api + "?ref=acd735ec4cc77dc64a1114999f5bb0fe537452ef")
+          known_good = get_json(api + "?ref=e408ba5e66191b6336fdab7f995fdf1a9bf45390")
           workflow = base64.b64decode(known_good["content"]).decode("utf-8")
 
           matrix_expr = "$" + "{{ matrix.name }}"
