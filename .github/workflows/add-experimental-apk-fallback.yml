@@ -38,8 +38,10 @@ jobs:
           workflow = workflow.replace(old_import, new_import, 1)
 
           old_env = """          APP: ${{ matrix.name }}
+          VERSION: ${{ steps.selected.outputs.version }}
           GH_TOKEN: ${{ github.token }}"""
           new_env = """          APP: ${{ matrix.name }}
+          VERSION: ${{ steps.selected.outputs.version }}
           PATCHES: ${{ steps.selected.outputs.patches }}
           MORPHE_JAR: ${{ env.MORPHE_JAR }}
           GH_TOKEN: ${{ github.token }}"""
