@@ -15,7 +15,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import os, json, base64, urllib.request
+          import os, json, base64, urllib.request, textwrap
 
           repo = "sodalime0509/Revanced-And-Revanced-Extended-Non-Root"
           path = ".github/workflows/auto-build.yml"
@@ -54,7 +54,7 @@ jobs:
           workflow = workflow.replace(old_mkdir, "          mkdir -p input output", 1)
 
           start_marker = "          failures = []"
-          end_marker = '          raise SystemExit("All providers failed: " + "; ".join(failures))'
+          end_marker = 'raise SystemExit("All providers failed: " + "; ".join(failures))'
           start = workflow.find(start_marker)
           end = workflow.find(end_marker, start)
           if start < 0 or end < 0:
@@ -182,6 +182,7 @@ jobs:
                           )
 
           raise SystemExit("All providers failed: " + "; ".join(failures))'''
+          new_logic = textwrap.indent(new_logic.lstrip(), "          ")
           workflow = workflow[:start] + new_logic + workflow[end:]
 
           filename_expr = "$" + "{{ steps.selected.outputs.filename }}"
@@ -195,8 +196,14 @@ jobs:
               raise SystemExit("Artifact upload paths not found; no change made.")
           workflow = workflow.replace(old_artifact_path, new_artifact_path, 1)
 
-          old_manifest_line = '          echo "$MANIFEST" | jq . > dist/build-manifest.json'
-          new_manifest_block = """          for app in youtube reddit photos instagram; do
+          manifest_start_marker = "          for app in youtube reddit photos instagram; do"
+          manifest_end_marker = "rm -f dist/*-build-metadata.json"
+          manifest_start = workflow.find(manifest_start_marker)
+          manifest_end = workflow.find(manifest_end_marker, manifest_start)
+          if manifest_start < 0 or manifest_end < 0:
+              raise SystemExit("Publish metadata block not found; no change made.")
+          manifest_end += len(manifest_end_marker)
+          new_manifest_block = """for app in youtube reddit photos instagram; do
             metadata="dist/${app}-build-metadata.json"
             if [[ ! -s "$metadata" ]]; then
               echo "::error::Missing actual-version metadata for $app"
@@ -209,9 +216,8 @@ jobs:
           done
           echo "$MANIFEST" | jq . > dist/build-manifest.json
           rm -f dist/*-build-metadata.json"""
-          if old_manifest_line not in workflow:
-              raise SystemExit("Publish manifest line not found; no change made.")
-          workflow = workflow.replace(old_manifest_line, new_manifest_block, 1)
+          new_manifest_block = textwrap.indent(new_manifest_block.lstrip(), "          ")
+          workflow = workflow[:manifest_start] + new_manifest_block + workflow[manifest_end:]
 
           payload = {
               "message": "ci: try Morphe experimental versions on APKPure fallback",
