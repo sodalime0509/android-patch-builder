@@ -42,7 +42,7 @@ jobs:
           new_env = """          APP: ${{ matrix.name }}
           PATCHES: ${{ steps.selected.outputs.patches }}
           MORPHE_JAR: ${{ env.MORPHE_JAR }}
-                    GH_TOKEN: ${{ github.token }}"""
+          GH_TOKEN: ${{ github.token }}"""
           if old_env not in workflow:
               raise SystemExit("Download-step environment mismatch; no change made.")
           workflow = workflow.replace(old_env, new_env, 1)
