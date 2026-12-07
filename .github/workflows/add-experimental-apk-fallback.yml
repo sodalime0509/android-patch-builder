@@ -42,8 +42,8 @@ jobs:
           patches_expr = "$" + "{{ steps.selected.outputs.patches }}"
           jar_expr = "$" + "{{ env.MORPHE_JAR }}"
           token_expr = "$" + "{{ github.token }}"
-          old_env = "          APP: " + matrix_expr + "\\n          VERSION: " + version_expr + "\\n          GH_TOKEN: " + token_expr
-          new_env = "          APP: " + matrix_expr + "\\n          VERSION: " + version_expr + "\\n          PATCHES: " + patches_expr + "\\n          MORPHE_JAR: " + jar_expr + "\\n          GH_TOKEN: " + token_expr
+          old_env = "          APP: " + matrix_expr + "\n          VERSION: " + version_expr + "\n          GH_TOKEN: " + token_expr
+          new_env = "          APP: " + matrix_expr + "\n          VERSION: " + version_expr + "\n          PATCHES: " + patches_expr + "\n          MORPHE_JAR: " + jar_expr + "\n          GH_TOKEN: " + token_expr
           if old_env not in workflow:
               raise SystemExit("Download-step environment mismatch; no change made.")
           workflow = workflow.replace(old_env, new_env, 1)
@@ -186,10 +186,10 @@ jobs:
 
           filename_expr = "$" + "{{ steps.selected.outputs.filename }}"
           matrix_expr = "$" + "{{ matrix.name }}"
-          old_artifact_path = "            output/" + filename_expr + "\\n            output/" + filename_expr + ".sha256\\n          if-no-files-found: error"
+          old_artifact_path = "            output/" + filename_expr + "\n            output/" + filename_expr + ".sha256\n          if-no-files-found: error"
           new_artifact_path = old_artifact_path.replace(
               "          if-no-files-found: error",
-              "            output/" + matrix_expr + "-build-metadata.json\\n          if-no-files-found: error"
+              "            output/" + matrix_expr + "-build-metadata.json\n          if-no-files-found: error"
           )
           if old_artifact_path not in workflow:
               raise SystemExit("Artifact upload paths not found; no change made.")
