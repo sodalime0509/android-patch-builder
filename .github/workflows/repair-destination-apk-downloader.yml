@@ -1,0 +1,49 @@
+name: Repair destination APK downloader
+on:
+  push:
+    paths:
+      - .github/workflows/repair-destination-apk-downloader.yml
+permissions:
+  contents: write
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update destination workflow
+        env:
+          GH_PAT: ${{ secrets.FORK_SECRETS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, json, base64, urllib.request
+          repo = "sodalime0509/Revanced-And-Revanced-Extended-Non-Root"
+          path = ".github/workflows/auto-build.yml"
+          api = f"https://api.github.com/repos/{repo}/contents/{path}"
+          def request(url, method="GET", data=None, token=None):
+              req = urllib.request.Request(url, data=data, method=method)
+              req.add_header("Authorization", "Bearer " + token)
+              req.add_header("Accept", "application/vnd.github+json")
+              req.add_header("X-GitHub-Api-Version", "2022-11-28")
+              req.add_header("User-Agent", "workflow-repair")
+              return urllib.request.urlopen(req).read()
+          token = os.environ["GH_PAT"]
+          obj = json.loads(request(api, token=token))
+          text = base64.b64decode(obj["content"]).decode()
+          start = text.index("          # Keep the browser identity returned by FlareSolverr")
+          end = text.index("          original_apkpure_links = apkpure.get_download_links", start)
+          text = text[:start] + text[end:]
+          old = '"reddit":{"org":"redditinc","name":"reddit","type":"BUNDLE","arch":"universal"'
+          new = '"reddit":{"org":"redditinc","name":"reddit","type":"BUNDLE","arch":"arm64-v8a"'
+          if old not in text:
+              raise SystemExit("Expected Reddit universal config not found; refusing to overwrite.")
+          text = text.replace(old, new, 1)
+          old_arch = 'download_arch = "arm64-v8a" if app == "instagram" else "universal"'
+          new_arch = 'download_arch = "arm64-v8a" if app in ("instagram", "reddit") else "universal"'
+          if old_arch not in text:
+              raise SystemExit("Expected download architecture expression not found; refusing to overwrite.")
+          text = text.replace(old_arch, new_arch, 1)
+          body = {"message":"Fix APKMirror download handling and target Reddit arm64","content":base64.b64encode(text.encode()).decode(),"sha":obj["sha"],"branch":"main"}
+          request(api, "PUT", json.dumps(body).encode(), token)
+          print("Destination workflow updated.")
+          PY
