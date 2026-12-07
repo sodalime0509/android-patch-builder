@@ -241,3 +241,5 @@ jobs:
 # Trigger the YAML indentation correction.
 
 # Trigger robust environment insertion.
+
+# Trigger metadata artifact insertion.
