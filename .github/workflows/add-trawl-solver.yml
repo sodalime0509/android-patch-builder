@@ -46,8 +46,8 @@ jobs:
           text, n = re.subn(pattern, lambda m: replacement, text, count=1)
           if n != 1:
               raise SystemExit("Service block mismatch; refusing to modify workflow.")
-          wait_pattern = r"(?m)^      - name: Wait for FlareSolverr\n        run: \|\n          for i in \$\(seq 1 30\); do\n            if curl --fail --silent http://localhost:8192/ >/dev/null; then exit 0; fi\n            sleep 5\n          done\n          echo \"::warning::FlareSolverr did not become ready.\"$"
-          wait_replacement = """      - name: Wait for Trawl
+          marker = "      - name: Wait for FlareSolverr"
+          wait_step = """      - name: Wait for Trawl
         run: |
           for i in $(seq 1 36); do
             if curl --fail --silent http://localhost:8193/health | jq -e '.status == "ok"' >/dev/null; then
@@ -59,16 +59,10 @@ jobs:
           echo "::error::Trawl did not become ready."
           exit 1
 
-      - name: Wait for FlareSolverr fallback
-        run: |
-          for i in $(seq 1 30); do
-            if curl --fail --silent http://localhost:8192/ >/dev/null; then exit 0; fi
-            sleep 5
-          done
-          echo "::warning::FlareSolverr fallback did not become ready." """
-          text, n = re.subn(wait_pattern, lambda m: wait_replacement.rstrip(), text, count=1)
-          if n != 1:
-              raise SystemExit("Wait step mismatch; refusing to modify workflow.")
+"""
+          if marker not in text:
+              raise SystemExit("FlareSolverr wait step not found; refusing to modify workflow.")
+          text = text.replace(marker, wait_step + marker, 1)
           old_env = "          FLARESOLVERR_URL: http://localhost:8192/v1"
           new_env = "          TRAWL_URL: http://localhost:8193" + chr(10) + old_env
           if old_env not in text:
