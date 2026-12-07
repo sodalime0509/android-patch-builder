@@ -1,0 +1,548 @@
+name: Apply Morphe JAR path fix
+
+on:
+  push:
+    paths:
+      - .github/workflows/apply-morphe-jar-path-fix.yml
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update destination workflow
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SECRETS_TOKEN }}
+          OLD_SHA: "25b4913a1402c843ca4b3e88dac761e8281410eb"
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN"
+          cat > auto-build.yml <<'WORKFLOW_EOF'
+name: Automatic patched APK updates
+
+on:
+  push:
+    paths:
+      - .github/workflows/auto-build.yml
+  workflow_dispatch:
+  schedule:
+    - cron: "17 */6 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: automatic-patched-apks
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Check all app and patch versions
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      manifest: ${{ steps.plan.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Resolve versions and compare with combined release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p tools previous
+          gh release download combined --repo "${GITHUB_REPOSITORY}" --pattern build-manifest.json --dir previous 2>/dev/null || true
+          gh release download --repo MorpheApp/morphe-desktop --pattern '*-all.jar' --dir tools
+          JAR="$(find tools -maxdepth 1 -name '*-all.jar' -print -quit)"
+          test -n "$JAR"
+
+          cat > apps.json <<'JSON'
+          {
+            "youtube": {"package":"com.google.android.youtube","repo":"https://github.com/MorpheApp/morphe-patches"},
+            "reddit": {"package":"com.reddit.frontpage","repo":"https://github.com/MorpheApp/morphe-patches"},
+            "photos": {"package":"com.google.android.apps.photos","repo":"https://github.com/rushiranpise/morphe-patches"},
+            "instagram": {"package":"com.instagram.android","repo":"https://github.com/SysAdminDoc/HushGram"}
+
+          }
+          JSON
+
+          if [[ -f previous/build-manifest.json ]]; then
+            cp previous/build-manifest.json old-manifest.json
+          else
+            echo '{}' > old-manifest.json
+          fi
+
+          echo '{}' > desired.json
+          while IFS= read -r app; do
+            package="$(jq -r --arg a "$app" '.[$a].package' apps.json)"
+            repo="$(jq -r --arg a "$app" '.[$a].repo' apps.json)"
+            repo_slug="${repo##*/}"
+            repo_owner="${repo#https://github.com/}"
+            compatible="$(java -jar "$JAR" list-versions --patches "$repo" -f "$package")"
+            version="$(printf '%s\n' "$compatible" | grep -Eo '[0-9]+(\.[0-9]+){2,}(-[A-Za-z0-9][A-Za-z0-9._-]*)?' | sort -Vu | tail -n1)"
+            test -n "$version"
+            patch_tag="$(gh release list --repo "$repo_owner" --limit 100 --json tagName,isPrerelease,publishedAt --jq '[.[] | select(.isPrerelease == false)] | sort_by(.publishedAt) | last | .tagName')"
+            test -n "$patch_tag"
+            test "$patch_tag" != "null"
+            # Track the source branch commit as well as its release tag. Patch
+            # repositories can change their patch list/code without publishing a new release.
+            patch_commit="$(gh api "repos/$repo_owner/commits?per_page=1" --jq '.[0].sha')"
+            test -n "$patch_commit"
+            test "$patch_commit" != "null"
+            jq --arg app "$app" --arg version "$version" --arg repo "$repo" --arg slug "$repo_slug" --arg tag "$patch_tag" --arg commit "$patch_commit"               '.[$app] = {app_version:$version,patch_repo:$repo,patch_name:$slug,patch_tag:$tag,patch_commit:$commit}' desired.json > desired.tmp
+            mv desired.tmp desired.json
+            echo "$app: compatible app version $version; patches $patch_tag; source commit $patch_commit"
+          done < <(jq -r 'keys[]' apps.json)
+
+          BUILD=false
+          # A manual run is an explicit request to rebuild, even when versions match.
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            BUILD=true
+          fi
+          MANIFEST='{}'
+          for app in youtube reddit photos instagram; do
+            new_version="$(jq -r --arg a "$app" '.[$a].app_version' desired.json)"
+            new_tag="$(jq -r --arg a "$app" '.[$a].patch_tag' desired.json)"
+            new_commit="$(jq -r --arg a "$app" '.[$a].patch_commit' desired.json)"
+            old_version="$(jq -r --arg a "$app" '.[$a].app_version // empty' old-manifest.json)"
+            old_tag="$(jq -r --arg a "$app" '.[$a].patch_tag // empty' old-manifest.json)"
+            old_commit="$(jq -r --arg a "$app" '.[$a].patch_commit // empty' old-manifest.json)"
+            if [[ "$new_version" != "$old_version" || "$new_tag" != "$old_tag" || "$new_commit" != "$old_commit" ]]; then
+              BUILD=true
+            fi
+            # Keep the last successfully published app version unless this app itself has a new compatible version.
+            selected_version="$old_version"
+            if [[ -z "$selected_version" || "$new_version" != "$old_version" ]]; then
+              selected_version="$new_version"
+            fi
+            patch_name="$(jq -r --arg a "$app" '.[$a].patch_name' desired.json)"
+            repo="$(jq -r --arg a "$app" '.[$a].patch_repo' desired.json)"
+            tag="$new_tag"
+            filename="${app}-${patch_name}-${tag}.apk"
+            patch_commit="$(jq -r --arg a "$app" '.[$a].patch_commit' desired.json)"
+            MANIFEST="$(jq -c --arg a "$app" --arg version "$selected_version" --arg repo "$repo" --arg patch_name "$patch_name" --arg tag "$tag" --arg commit "$patch_commit" --arg filename "$filename"               '.[$a] = {app_version:$version,patch_repo:$repo,patch_name:$patch_name,patch_tag:$tag,patch_commit:$commit,filename:$filename}' <<< "$MANIFEST")"
+          done
+
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "manifest=$MANIFEST" >> "$GITHUB_OUTPUT"
+          echo "Build all apps: $BUILD"
+          echo "$MANIFEST" | jq .
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: prepare
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    services:
+      trawl:
+        image: ghcr.io/germondai/trawl:1.13.0
+        ports:
+          - 8193:8191
+        env:
+          SESSION_CACHE_DRIVER: memory
+          BROWSER_POOL_SIZE: 1
+          MCP_ENABLED: "false"
+        options: --shm-size=1gb
+      flaresolverr:
+        image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
+        ports:
+          - 8192:8191
+        options: --shm-size=1gb
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: youtube
+            package: com.google.android.youtube
+          - name: reddit
+            package: com.reddit.frontpage
+          - name: photos
+            package: com.google.android.apps.photos
+          - name: instagram
+            package: com.instagram.android
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install multi-source downloader
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install PyGithub beautifulsoup4 curl-cffi requests
+          git clone --depth 1 https://github.com/RookieEnough/Morphe-AutoBuilds.git downloader-upstream
+          test -f downloader-upstream/src/downloader.py
+          echo "UPSTREAM_DOWNLOADER=$GITHUB_WORKSPACE/downloader-upstream" >> "$GITHUB_ENV"
+
+      - name: Wait for Trawl
+        run: |
+          for i in $(seq 1 36); do
+            if curl --fail --silent http://localhost:8193/health | jq -e '.status == "ok"' >/dev/null; then
+              echo "Trawl is ready."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Trawl did not become ready."
+          exit 1
+      - name: Wait for FlareSolverr
+        run: |
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://localhost:8192/ >/dev/null; then exit 0; fi
+            sleep 5
+          done
+          echo "::warning::FlareSolverr did not become ready."
+
+      - name: Download latest stable Morphe CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p tools input output
+          gh release download --repo MorpheApp/morphe-desktop --pattern '*-all.jar' --dir tools
+          JAR="$(find tools -maxdepth 1 -name '*-all.jar' -print -quit)"
+          test -n "$JAR"
+          JAR="$(realpath "$JAR")"
+          echo "MORPHE_JAR=$JAR" >> "$GITHUB_ENV"
+          java -jar "$JAR" --version
+
+      - name: Load selected app and patch versions
+        id: selected
+        env:
+          MANIFEST: ${{ needs.prepare.outputs.manifest }}
+          APP: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          echo "version=$(jq -r --arg a "$APP" '.[$a].app_version' <<< "$MANIFEST")" >> "$GITHUB_OUTPUT"
+          echo "patches=$(jq -r --arg a "$APP" '.[$a].patch_repo' <<< "$MANIFEST")" >> "$GITHUB_OUTPUT"
+          echo "filename=$(jq -r --arg a "$APP" '.[$a].filename' <<< "$MANIFEST")" >> "$GITHUB_OUTPUT"
+          echo "patch_tag=$(jq -r --arg a "$APP" '.[$a].patch_tag' <<< "$MANIFEST")" >> "$GITHUB_OUTPUT"
+
+      - name: Guard Instagram against Plus or premium unlock patches
+        if: matrix.name == 'instagram'
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location https://raw.githubusercontent.com/SysAdminDoc/HushGram/main/patches-list.json -o hushgram-patches.json
+          jq -r '[.patches[] | select((.name + " " + .description) | test("(unlock|enable|bypass|remove)[^.]{0,80}(paid|premium|subscription)[^.]{0,40}(feature|limit|check|payment|billing)?|((paid|premium|subscription)[^.]{0,60}(unlock|bypass|crack))"; "i"))] | .[].name' hushgram-patches.json > blocked-instagram-patches.txt
+          if [[ -s blocked-instagram-patches.txt ]]; then
+            echo "::error::HushGram contains possible paid-feature unlock patches."
+            cat blocked-instagram-patches.txt
+            exit 1
+          fi
+          echo "No Instagram Plus/premium unlock patches found."
+
+      - name: Download exact compatible APK
+        env:
+          PACKAGE: ${{ matrix.package }}
+          APP: ${{ matrix.name }}
+          VERSION: ${{ steps.selected.outputs.version }}
+          PATCHES: ${{ steps.selected.outputs.patches }}
+          MORPHE_JAR: ${{ env.MORPHE_JAR }}
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TRAWL_URL: http://localhost:8193
+          FLARESOLVERR_URL: http://localhost:8192/v1
+        run: |
+          set -euo pipefail
+          mkdir -p input output
+          cat > download_exact.py <<'PY'
+          import json, logging, os, sys
+          from pathlib import Path
+          logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+          workspace = Path.cwd()
+          root = Path(os.environ["UPSTREAM_DOWNLOADER"])
+          sys.path.insert(0, str(root))
+          from src import downloader, apkpure, session, flaresolverr, apkmirror, utils
+          import time, zipfile
+
+          original_apkpure_links = apkpure.get_download_links
+          def instagram_single_variant(version, app_name, config):
+              links = original_apkpure_links(version, app_name, config)
+              if app_name == "instagram" and links:
+                  logging.info("Instagram: selecting one complete APKPure XAPK variant.")
+                  return links[:1]
+              return links
+          apkpure.get_download_links = instagram_single_variant
+          os.chdir(root)
+          app, package, version = os.environ["APP"], os.environ["PACKAGE"], os.environ["VERSION"]
+          configs = {
+            "youtube":{"org":"google-inc","name":"youtube","type":"APK","arch":"universal","dpi":"nodpi","package":package,"version":""},
+            "reddit":{"org":"redditinc","name":"reddit","type":"BUNDLE","arch":"arm64-v8a","dpi":"nodpi","package":package,"version":""},
+            "photos":{"org":"google-inc","name":"photos","type":"BUNDLE","arch":"universal","dpi":"120-640dpi","package":package,"version":""},
+            "instagram":{"org":"instagram","name":"instagram-instagram","type":"BUNDLE","arch":"arm64-v8a","dpi":"480-640dpi","package":package,"version":""}
+
+          }
+          if app not in configs or configs[app]["package"] != package:
+              raise SystemExit(f"Unknown app/package mapping: {app}/{package}")
+          for provider in ("apkmirror","apkpure","aptoide","uptodown","apkcombo","apkfab","androidapksbox"):
+              folder = root / "apps" / provider
+              folder.mkdir(parents=True, exist_ok=True)
+              (folder / f"{app}.json").write_text(json.dumps(configs[app], indent=2))
+          failures = []
+          download_arch = "arm64-v8a" if app in ("instagram", "reddit") else "universal"
+
+          def parse_cli_versions(include_experimental):
+              cmd = [
+                  "java", "-jar", os.environ["MORPHE_JAR"],
+                  "list-versions", "--patches", os.environ["PATCHES"],
+                  "-f", package
+              ]
+              if include_experimental:
+                  cmd.append("--include-experimental")
+              output = utils.run_process(cmd, capture=True, silent=True, check=False) or ""
+              lines = output.splitlines()
+              if not lines:
+                  raise RuntimeError("Morphe returned no version information")
+              first = lines[0].strip().lower()
+              if "usage:" in first or "unmatched argument" in first or "error" in first:
+                  raise RuntimeError("Morphe could not list compatible versions: " + output[:500])
+              versions = []
+              for line in lines[2:]:
+                  parts = line.strip().split()
+                  if not parts or not parts[0][0].isdigit():
+                      continue
+                  candidate = parts[0]
+                  if len(parts) >= 3 and parts[1].lower() == "build":
+                      candidate = f"{parts[0]} build {parts[2]}"
+                  versions.append(candidate)
+              if not versions:
+                  raise RuntimeError("Morphe returned no compatible versions")
+              return versions
+
+          def save_download(provider, result, resolved, channel):
+              if not result or not result.is_file() or result.stat().st_size <= 1_000_000:
+                  raise RuntimeError("provider did not return a valid APK/bundle")
+              target = workspace / "input" / f"{app}-{resolved}{result.suffix.lower()}"
+              result.replace(target)
+              metadata = {
+                  "app_version": resolved,
+                  "version_channel": channel,
+                  "download_source": provider,
+                  "package": package,
+                  "architecture": download_arch
+              }
+              (workspace / "output" / f"{app}-build-metadata.json").write_text(
+                  json.dumps(metadata, indent=2) + "\n"
+              )
+              with open(os.environ["GITHUB_ENV"], "a") as env:
+                  env.write(f"INPUT_APK={target.resolve()}\n")
+              print(f"Downloaded {channel} compatible version {resolved} from {provider}: {target}")
+              print("Build metadata:", json.dumps(metadata, sort_keys=True))
+
+          for provider in ("apkmirror", "apkpure", "aptoide", "uptodown", "apkcombo", "apkfab", "androidapksbox"):
+              logging.info("Attempting %s for %s version %s", provider, package, version)
+              try:
+                  result, resolved, candidates = downloader.download_platform(
+                      app, provider, "", "", arch=download_arch, override_version=version
+                  )
+                  if result and resolved == version:
+                      save_download(provider, result, resolved, "stable")
+                      raise SystemExit(0)
+                  failures.append(f"{provider}: stable version {version} unavailable or incompatible")
+              except SystemExit:
+                  raise
+              except Exception as exc:
+                  logging.exception("%s failed for stable version %s", provider, version)
+                  failures.append(f"{provider}: {type(exc).__name__}: {exc}")
+
+              if provider == "apkpure":
+                  logging.warning(
+                      "APKPure could not supply the recommended version %s; checking Morphe experimental compatibility.",
+                      version
+                  )
+                  try:
+                      stable_versions = parse_cli_versions(False)
+                      all_versions = parse_cli_versions(True)
+                      stable_keys = {tuple(utils.normalize_version(v)) for v in stable_versions}
+                      experimental_versions = [
+                          v for v in all_versions
+                          if tuple(utils.normalize_version(v)) not in stable_keys
+                      ]
+                      experimental_versions = sorted(
+                          set(experimental_versions),
+                          key=utils.normalize_version,
+                          reverse=True
+                      )
+                      logging.info(
+                          "Morphe reports %d experimental-only compatible version(s): %s",
+                          len(experimental_versions), experimental_versions
+                      )
+                  except Exception as exc:
+                      logging.exception("Could not resolve experimental-compatible versions")
+                      failures.append(f"apkpure experimental lookup: {type(exc).__name__}: {exc}")
+                      experimental_versions = []
+
+                  for experimental_version in experimental_versions:
+                      logging.info(
+                          "Checking APKPure for Morphe experimental-compatible version %s",
+                          experimental_version
+                      )
+                      try:
+                          result, resolved, candidates = downloader.download_platform(
+                              app, "apkpure", "", "", arch=download_arch,
+                              override_version=experimental_version
+                          )
+                          if result and resolved == experimental_version:
+                              save_download("apkpure", result, resolved, "experimental")
+                              raise SystemExit(0)
+                          failures.append(
+                              f"apkpure experimental {experimental_version}: unavailable or incompatible"
+                          )
+                      except SystemExit:
+                          raise
+                      except Exception as exc:
+                          logging.exception("APKPure experimental version %s failed", experimental_version)
+                          failures.append(
+                              f"apkpure experimental {experimental_version}: {type(exc).__name__}: {exc}"
+                          )
+
+          raise SystemExit("All providers failed: " + "; ".join(failures))
+          PY
+          python download_exact.py
+          INPUT_APK="$(sed -n 's/^INPUT_APK=//p' "$GITHUB_ENV" | tail -n1)"
+          test -s "$INPUT_APK"
+          file "$INPUT_APK"
+
+      - name: Restore persistent signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE_B64"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > signing.jks
+          chmod 600 signing.jks
+          test -s signing.jks
+
+      - name: Patch, sign and verify
+        env:
+          PATCHES: ${{ steps.selected.outputs.patches }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP: ${{ matrix.name }}
+          OUTPUT_NAME: ${{ steps.selected.outputs.filename }}
+        run: |
+          set -euo pipefail
+          for value in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!value}" ]]; then echo "::error::Missing secret $value"; exit 1; fi
+          done
+          java -jar "$MORPHE_JAR" patch --patches "$PATCHES" --keystore signing.jks \
+            --keystore-password "$KEYSTORE_PASSWORD" --keystore-entry-alias "$KEY_ALIAS" \
+            --keystore-entry-password "$KEY_PASSWORD" --out "output/$OUTPUT_NAME" "$INPUT_APK" 2>&1 | tee patch.log
+          applied="$(sed -nE 's/.*Applying ([0-9]+) patches.*/\1/p' patch.log | tail -n1)"
+          if [[ ! "$applied" =~ ^[0-9]+$ || "$applied" -eq 0 ]]; then
+            echo "::error::Morphe applied zero patches; refusing to publish an unpatched APK."
+            exit 1
+          fi
+          echo "Verified patch count: $applied"
+          test -s "output/$OUTPUT_NAME"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "output/$OUTPUT_NAME"
+          sha256sum "output/$OUTPUT_NAME" > "output/$OUTPUT_NAME.sha256"
+          rm -f signing.jks
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}-apk
+          path: |
+            output/${{ steps.selected.outputs.filename }}
+            output/${{ steps.selected.outputs.filename }}.sha256
+            output/${{ matrix.name }}-build-metadata.json
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish one combined release
+    needs: [prepare, build]
+    if: needs.prepare.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-apk'
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update combined release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ needs.prepare.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          REPO="$GITHUB_REPOSITORY"
+          for app in youtube reddit photos instagram; do
+              metadata="dist/${app}-build-metadata.json"
+              if [[ ! -s "$metadata" ]]; then
+                echo "::error::Missing actual-version metadata for $app"
+                exit 1
+              fi
+              actual_version="$(jq -r '.app_version' "$metadata")"
+              version_channel="$(jq -r '.version_channel' "$metadata")"
+              download_source="$(jq -r '.download_source' "$metadata")"
+              MANIFEST="$(jq -c --arg app "$app" --arg version "$actual_version" --arg channel "$version_channel" --arg source "$download_source" '.[$app].app_version=$version | .[$app].version_channel=$channel | .[$app].download_source=$source' <<< "$MANIFEST")"
+          done
+          echo "$MANIFEST" | jq . > dist/build-manifest.json
+          rm -f dist/*-build-metadata.json
+          if ! gh release view combined --repo "$REPO" >/dev/null 2>&1; then
+            gh release create combined --repo "$REPO" --title "Latest patched APKs" --notes "Latest successfully built and signature-verified APKs for YouTube, Reddit, Google Photos and Instagram. See build-manifest.json for source app and patch versions."
+          fi
+
+          # Upload the complete new set before removing stale assets, so a
+          # transient upload failure never leaves the release empty.
+          gh release upload combined --repo "$REPO" dist/* --clobber
+
+          while IFS= read -r asset; do
+            case "$asset" in
+              build-manifest.json) continue ;;
+            esac
+            if ! jq -e --arg file "$asset" '[.[] | .filename, (.filename + ".sha256")] | index($file) != null' <<< "$MANIFEST" >/dev/null; then
+              gh release delete-asset combined "$asset" --repo "$REPO" --yes
+            fi
+          done < <(gh release view combined --repo "$REPO" --json assets --jq '.assets[].name')
+
+      - name: Report published assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view combined --repo "$GITHUB_REPOSITORY" --json url,assets --jq '{url,assets:[.assets[].name]}'
+WORKFLOW_EOF
+          CONTENT="$(base64 -w0 auto-build.yml)"
+          jq -n --arg message "Fix absolute Morphe CLI path for experimental fallback" --arg content "$CONTENT" --arg sha "$OLD_SHA" --arg branch "main" '{message:$message,content:$content,sha:$sha,branch:$branch}' > body.json
+          curl --fail-with-body --silent --show-error -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/sodalime0509/Revanced-And-Revanced-Extended-Non-Root/contents/.github/workflows/auto-build.yml \
+            --data-binary @body.json
+
+      - name: Remove temporary helper
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA="$(curl --fail --silent -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/sodalime0509/android-patch-builder/contents/.github/workflows/apply-morphe-jar-path-fix.yml | jq -r .sha)"
+          jq -n --arg message "Remove temporary Morphe JAR path deployment helper" --arg sha "$SHA" --arg branch "main" '{message:$message,sha:$sha,branch:$branch}' > delete.json
+          curl --fail-with-body --silent --show-error -X DELETE \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/sodalime0509/android-patch-builder/contents/.github/workflows/apply-morphe-jar-path-fix.yml \
+            --data-binary @delete.json
