@@ -23,7 +23,8 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import base64, json, os, re, sys
+          import base64, json, os, re
+          from pathlib import Path
           import urllib.error, urllib.request
 
           repo = os.environ["DEST_REPO"]
@@ -32,26 +33,9 @@ jobs:
           if not token:
               raise SystemExit("FORK_SECRETS_TOKEN is missing")
 
-          api = f"https://api.github.com/repos/{repo}/contents/{path}"
-          headers = {
-              "Authorization": f"Bearer {token}",
-              "Accept": "application/vnd.github+json",
-              "X-GitHub-Api-Version": "2022-11-28",
-          }
-
-          def request(url, method="GET", payload=None):
-              data = json.dumps(payload).encode() if payload is not None else None
-              req = urllib.request.Request(url, data=data, headers=headers, method=method)
-              try:
-                  with urllib.request.urlopen(req, timeout=60) as response:
-                      return json.load(response)
-              except urllib.error.HTTPError as exc:
-                  detail = exc.read().decode(errors="replace")
-                  raise SystemExit(f"GitHub API {method} failed: HTTP {exc.code}: {detail}")
-
-          remote = request(api + "?ref=main")
-          original = base64.b64decode(remote["content"]).decode("utf-8")
-          text = original
+          # The destination is a FiorenMas fork and does not yet have this
+          # automatic builder. Start from the already-tested source workflow.
+          text = Path(".github/workflows/auto-build.yml").read_text(encoding="utf-8")
 
           replacements = [
               (
@@ -105,13 +89,13 @@ jobs:
           if not all(item in text for item in required):
               raise SystemExit("Four-app validation failed; destination left unchanged.")
 
-          # Verify the two embedded JSON blocks remain valid after the edits.
-          apps_block = re.search(r"cat > apps\\.json <<'JSON'\n(.*?)\n          JSON", text, re.S)
+          apps_block = re.search(r"cat > apps\.json <<'JSON'\n(.*?)\n          JSON", text, re.S)
           if not apps_block:
               raise SystemExit("Could not locate apps.json block.")
           apps_json = json.loads(apps_block.group(1))
           if set(apps_json) != {"youtube", "reddit", "photos", "instagram"}:
               raise SystemExit("apps.json does not contain exactly the four requested apps.")
+
           config_block = re.search(r"configs = \{(.*?)\n          \}", text, re.S)
           if not config_block:
               raise SystemExit("Could not locate downloader config block.")
@@ -119,14 +103,26 @@ jobs:
           if set(config_json) != {"youtube", "reddit", "photos", "instagram"}:
               raise SystemExit("Downloader config does not contain exactly the four requested apps.")
 
+          api = f"https://api.github.com/repos/{repo}/contents/{path}"
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
           payload = {
-              "message": "feat: configure four-app automatic APK builder",
+              "message": "feat: add four-app automatic APK builder",
               "content": base64.b64encode(text.encode()).decode(),
-              "sha": remote["sha"],
               "branch": "main",
           }
-          result = request(api, method="PUT", payload=payload)
-          print("Updated destination workflow:", result["content"]["html_url"])
+          req = urllib.request.Request(api, data=json.dumps(payload).encode(), headers=headers, method="PUT")
+          try:
+              with urllib.request.urlopen(req, timeout=60) as response:
+                  result = json.load(response)
+          except urllib.error.HTTPError as exc:
+              detail = exc.read().decode(errors="replace")
+              raise SystemExit(f"GitHub API PUT failed: HTTP {exc.code}: {detail}")
+
+          print("Created destination workflow:", result["content"]["html_url"])
           print("Configured apps: YouTube, Reddit, Google Photos (Doom), Instagram (HushGram)")
           print("Gboard references: none")
           PY
