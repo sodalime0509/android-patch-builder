@@ -89,3 +89,5 @@ jobs:
               result = json.load(r)
           print("Updated destination workflow:", result["content"]["html_url"])
           PY
+
+# Trigger deployment.
