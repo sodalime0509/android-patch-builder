@@ -16,7 +16,14 @@ jobs:
           OLD_SHA: "14faa526162941e4ea7b6c75929474cf7df4127c"
         run: |
           set -euo pipefail
-          jq -n --arg message "Always run full build on manual dispatch"
+          jq -n --arg message "Always run full build on manual dispatch" --arg content "$CONTENT" --arg sha "$OLD_SHA" --arg branch "main" '{message:$message,content:$content,sha:$sha,branch:$branch}' > body.json
+          curl --fail-with-body --silent --show-error -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/sodalime0509/Revanced-And-Revanced-Extended-Non-Root/contents/.github/workflows/auto-build.yml \
+            --data-binary @body.json
+
       - name: Update destination README
         env:
           GH_TOKEN: ${{ secrets.FORK_SECRETS_TOKEN }}
@@ -31,14 +38,3 @@ jobs:
             -H "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/repos/sodalime0509/Revanced-And-Revanced-Extended-Non-Root/contents/README.md \
             --data-binary @readme-body.json
-
-      - name: Update destination workflow
-        env:
-          GH_TOKEN: ${{ secrets.FORK_SECRETS_TOKEN }}
-          CONTENT: --arg content "$CONTENT" --arg sha "$OLD_SHA" --arg branch "main" '{message:$message,content:$content,sha:$sha,branch:$branch}' > body.json
-          curl --fail-with-body --silent --show-error -X PUT \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/sodalime0509/Revanced-And-Revanced-Extended-Non-Root/contents/.github/workflows/auto-build.yml \
-            --data-binary @body.json
