@@ -38,7 +38,7 @@ jobs:
           workflow = workflow.replace(old_import, new_import, 1)
 
           old_env = """          APP: ${{ matrix.name }}
-                    GH_TOKEN: ${{ github.token }}"""
+          GH_TOKEN: ${{ github.token }}"""
           new_env = """          APP: ${{ matrix.name }}
                     PATCHES: ${{ steps.selected.outputs.patches }}
                     MORPHE_JAR: ${{ env.MORPHE_JAR }}
@@ -184,7 +184,7 @@ jobs:
           workflow = workflow[:start] + new_logic + workflow[end:]
 
           old_artifact_path = """            output/${{ steps.selected.outputs.filename }}.sha256
-                    if-no-files-found: error"""
+          if-no-files-found: error"""
           new_artifact_path = """            output/${{ steps.selected.outputs.filename }}.sha256
                     output/${{ matrix.name }}-build-metadata.json
                     if-no-files-found: error"""
