@@ -42,11 +42,13 @@ jobs:
           patches_expr = "$" + "{{ steps.selected.outputs.patches }}"
           jar_expr = "$" + "{{ env.MORPHE_JAR }}"
           token_expr = "$" + "{{ github.token }}"
-          old_env = "          APP: " + matrix_expr + "\n          VERSION: " + version_expr + "\n          GH_TOKEN: " + token_expr
-          new_env = "          APP: " + matrix_expr + "\n          VERSION: " + version_expr + "\n          PATCHES: " + patches_expr + "\n          MORPHE_JAR: " + jar_expr + "\n          GH_TOKEN: " + token_expr
-          if old_env not in workflow:
-              raise SystemExit("Download-step environment mismatch; no change made.")
-          workflow = workflow.replace(old_env, new_env, 1)
+          step_marker = "      - name: Download exact compatible APK"
+          step_start = workflow.index(step_marker)
+          app_line = "          APP: " + matrix_expr
+          env_start = workflow.index(app_line, step_start)
+          env_end = workflow.index("          GITHUB_TOKEN:", env_start)
+          new_env = "          APP: " + matrix_expr + "\n          VERSION: " + version_expr + "\n          PATCHES: " + patches_expr + "\n          MORPHE_JAR: " + jar_expr + "\n          GH_TOKEN: " + token_expr + "\n"
+          workflow = workflow[:env_start] + new_env + workflow[env_end:]
 
           old_mkdir = "          mkdir -p input"
           if old_mkdir not in workflow:
