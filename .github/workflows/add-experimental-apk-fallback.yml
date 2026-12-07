@@ -1,0 +1,223 @@
+name: Add Morphe experimental APK fallback
+on:
+  push:
+    paths:
+      - .github/workflows/add-experimental-apk-fallback.yml
+permissions:
+  contents: read
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Update destination builder
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, json, base64, urllib.request
+
+          repo = "sodalime0509/Revanced-And-Revanced-Extended-Non-Root"
+          path = ".github/workflows/auto-build.yml"
+          url = f"https://api.github.com/repos/{repo}/contents/{path}"
+          headers = {
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "morphe-experimental-fallback-deploy"
+          }
+          req = urllib.request.Request(url + "?ref=main", headers=headers)
+          with urllib.request.urlopen(req, timeout=60) as r:
+              remote = json.load(r)
+          workflow = base64.b64decode(remote["content"]).decode("utf-8")
+
+          old_import = "          import json, logging, os, sys"
+          new_import = "          import json, logging, os, sys, subprocess"
+          if old_import not in workflow:
+              raise SystemExit("Downloader import line mismatch; no change made.")
+          workflow = workflow.replace(old_import, new_import, 1)
+
+          old_env = """          APP: ${{ matrix.name }}
+                    GH_TOKEN: ${{ github.token }}"""
+          new_env = """          APP: ${{ matrix.name }}
+                    PATCHES: ${{ steps.selected.outputs.patches }}
+                    MORPHE_JAR: ${{ env.MORPHE_JAR }}
+                    GH_TOKEN: ${{ github.token }}"""
+          if old_env not in workflow:
+              raise SystemExit("Download-step environment mismatch; no change made.")
+          workflow = workflow.replace(old_env, new_env, 1)
+
+          old_mkdir = "          mkdir -p input"
+          if old_mkdir not in workflow:
+              raise SystemExit("Download folder setup not found.")
+          workflow = workflow.replace(old_mkdir, "          mkdir -p input output", 1)
+
+          start_marker = "          failures = []"
+          end_marker = '          raise SystemExit("All providers failed: " + "; ".join(failures))'
+          start = workflow.find(start_marker)
+          end = workflow.find(end_marker, start)
+          if start < 0 or end < 0:
+              raise SystemExit("Downloader provider loop not found; no change made.")
+          end += len(end_marker)
+
+          new_logic = r'''          failures = []
+          download_arch = "arm64-v8a" if app in ("instagram", "reddit") else "universal"
+
+          def parse_cli_versions(include_experimental):
+              cmd = [
+                  "java", "-jar", os.environ["MORPHE_JAR"],
+                  "list-versions", "--patches", os.environ["PATCHES"],
+                  "-f", package
+              ]
+              if include_experimental:
+                  cmd.append("--include-experimental")
+              output = utils.run_process(cmd, capture=True, silent=True, check=False) or ""
+              lines = output.splitlines()
+              if not lines:
+                  raise RuntimeError("Morphe returned no version information")
+              first = lines[0].strip().lower()
+              if "usage:" in first or "unmatched argument" in first or "error" in first:
+                  raise RuntimeError("Morphe could not list compatible versions: " + output[:500])
+              versions = []
+              for line in lines[2:]:
+                  parts = line.strip().split()
+                  if not parts or not parts[0][0].isdigit():
+                      continue
+                  candidate = parts[0]
+                  if len(parts) >= 3 and parts[1].lower() == "build":
+                      candidate = f"{parts[0]} build {parts[2]}"
+                  versions.append(candidate)
+              if not versions:
+                  raise RuntimeError("Morphe returned no compatible versions")
+              return versions
+
+          def save_download(provider, result, resolved, channel):
+              if not result or not result.is_file() or result.stat().st_size <= 1_000_000:
+                  raise RuntimeError("provider did not return a valid APK/bundle")
+              target = workspace / "input" / f"{app}-{resolved}{result.suffix.lower()}"
+              result.replace(target)
+              metadata = {
+                  "app_version": resolved,
+                  "version_channel": channel,
+                  "download_source": provider,
+                  "package": package,
+                  "architecture": download_arch
+              }
+              (workspace / "output" / f"{app}-build-metadata.json").write_text(
+                  json.dumps(metadata, indent=2) + "\n"
+              )
+              with open(os.environ["GITHUB_ENV"], "a") as env:
+                  env.write(f"INPUT_APK={target.resolve()}\n")
+              print(f"Downloaded {channel} compatible version {resolved} from {provider}: {target}")
+              print("Build metadata:", json.dumps(metadata, sort_keys=True))
+
+          experimental_versions = None
+
+          for provider in ("apkmirror", "apkpure", "aptoide", "uptodown", "apkcombo", "apkfab", "androidapksbox"):
+              logging.info("Attempting %s for %s version %s", provider, package, version)
+              try:
+                  result, resolved, candidates = downloader.download_platform(
+                      app, provider, "", "", arch=download_arch, override_version=version
+                  )
+                  if result and resolved == version:
+                      save_download(provider, result, resolved, "stable")
+                      raise SystemExit(0)
+                  failures.append(f"{provider}: stable version {version} unavailable or incompatible")
+              except SystemExit:
+                  raise
+              except Exception as exc:
+                  logging.exception("%s failed for stable version %s", provider, version)
+                  failures.append(f"{provider}: {type(exc).__name__}: {exc}")
+
+              if provider == "apkpure":
+                  logging.warning(
+                      "APKPure could not supply the recommended version %s; checking Morphe experimental compatibility.",
+                      version
+                  )
+                  try:
+                      stable_versions = parse_cli_versions(False)
+                      all_versions = parse_cli_versions(True)
+                      stable_keys = {tuple(utils.normalize_version(v)) for v in stable_versions}
+                      experimental_versions = [
+                          v for v in all_versions
+                          if tuple(utils.normalize_version(v)) not in stable_keys
+                      ]
+                      experimental_versions = sorted(
+                          set(experimental_versions),
+                          key=utils.normalize_version,
+                          reverse=True
+                      )
+                      logging.info(
+                          "Morphe reports %d experimental-only compatible version(s): %s",
+                          len(experimental_versions), experimental_versions
+                      )
+                  except Exception as exc:
+                      logging.exception("Could not resolve experimental-compatible versions")
+                      failures.append(f"apkpure experimental lookup: {type(exc).__name__}: {exc}")
+                      experimental_versions = []
+
+                  for experimental_version in experimental_versions:
+                      logging.info(
+                          "Checking APKPure for Morphe experimental-compatible version %s",
+                          experimental_version
+                      )
+                      try:
+                          result, resolved, candidates = downloader.download_platform(
+                              app, "apkpure", "", "", arch=download_arch,
+                              override_version=experimental_version
+                          )
+                          if result and resolved == experimental_version:
+                              save_download("apkpure", result, resolved, "experimental")
+                              raise SystemExit(0)
+                          failures.append(
+                              f"apkpure experimental {experimental_version}: unavailable or incompatible"
+                          )
+                      except SystemExit:
+                          raise
+                      except Exception as exc:
+                          logging.exception("APKPure experimental version %s failed", experimental_version)
+                          failures.append(
+                              f"apkpure experimental {experimental_version}: {type(exc).__name__}: {exc}"
+                          )
+
+          raise SystemExit("All providers failed: " + "; ".join(failures))'''
+          workflow = workflow[:start] + new_logic + workflow[end:]
+
+          old_artifact_path = """            output/${{ steps.selected.outputs.filename }}.sha256
+                    if-no-files-found: error"""
+          new_artifact_path = """            output/${{ steps.selected.outputs.filename }}.sha256
+                    output/${{ matrix.name }}-build-metadata.json
+                    if-no-files-found: error"""
+          if old_artifact_path not in workflow:
+              raise SystemExit("Artifact upload paths not found; no change made.")
+          workflow = workflow.replace(old_artifact_path, new_artifact_path, 1)
+
+          old_manifest_line = '          echo "$MANIFEST" | jq . > dist/build-manifest.json'
+          new_manifest_block = """          for app in youtube reddit photos instagram; do
+            metadata="dist/${app}-build-metadata.json"
+            if [[ ! -s "$metadata" ]]; then
+              echo "::error::Missing actual-version metadata for $app"
+              exit 1
+            fi
+            actual_version="$(jq -r '.app_version' "$metadata")"
+            version_channel="$(jq -r '.version_channel' "$metadata")"
+            download_source="$(jq -r '.download_source' "$metadata")"
+            MANIFEST="$(jq -c --arg app "$app" --arg version "$actual_version" --arg channel "$version_channel" --arg source "$download_source" '.[$app].app_version=$version | .[$app].version_channel=$channel | .[$app].download_source=$source' <<< "$MANIFEST")"
+          done
+          echo "$MANIFEST" | jq . > dist/build-manifest.json
+          rm -f dist/*-build-metadata.json"""
+          if old_manifest_line not in workflow:
+              raise SystemExit("Publish manifest line not found; no change made.")
+          workflow = workflow.replace(old_manifest_line, new_manifest_block, 1)
+
+          payload = {
+              "message": "ci: try Morphe experimental versions on APKPure fallback",
+              "content": base64.b64encode(workflow.encode()).decode(),
+              "sha": remote["sha"],
+              "branch": "main"
+          }
+          req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="PUT")
+          with urllib.request.urlopen(req, timeout=60) as r:
+              result = json.load(r)
+          print("Updated destination workflow:", result["content"]["html_url"])
+          PY
