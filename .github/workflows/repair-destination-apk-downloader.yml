@@ -47,3 +47,5 @@ jobs:
           request(api, "PUT", json.dumps(body).encode(), token)
           print("Destination workflow updated.")
           PY
+
+# Trigger repair workflow after adding it to the default branch.
