@@ -74,7 +74,7 @@ jobs:
           config_start = text.index(config_marker) + len(config_marker)
           config_end = text.index("\n          }", config_start)
           config_source = text[config_start:config_end]
-          config_keys = set(re.findall(r'^\\s*"([^"]+)":\\s*\\{', config_source, re.M))
+          config_keys = {line.strip().split('"')[1] for line in config_source.splitlines() if line.strip().startswith('"')}
           if config_keys != {"youtube", "reddit", "photos", "instagram"}:
               raise SystemExit("Downloader config does not contain exactly the four requested apps.")
 
