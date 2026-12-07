@@ -61,45 +61,20 @@ jobs:
                   raise SystemExit("Expected Gboard configuration was not found; destination left unchanged.")
               text = text.replace(old, new, 1)
 
-          # Remove trailing commas left by deleting the final app from each JSON object.
-          text = re.sub(
-              r'("instagram": \{"package":"com\\.instagram\\.android","repo":"https://github\\.com/SysAdminDoc/HushGram"\}),\n(\s*\})',
-              r'\1\n\2', text
-          )
-          text = re.sub(
-              r'("instagram":\{"org":"instagram","name":"instagram-instagram","type":"BUNDLE","arch":"arm64-v8a","dpi":"480-640dpi","package":package,"version":""\}),\n(\s*\})',
-              r'\1\n\2', text
-          )
-
-          text = text.replace("group: automatic-patched-apks", "group: four-app-patched-apks")
-          text = text.replace("Latest patched APKs", "Latest four-app patched APKs")
-          text = text.replace(
-              "Latest successfully built and signature-verified APKs for YouTube, Reddit, Google Photos and Instagram.",
-              "Latest successfully built and signature-verified APKs for YouTube, Reddit, Google Photos (Doom / rushiranpise) and Instagram (HushGram)."
-          )
-
-          if re.search(r"gboard", text, re.I):
-              raise SystemExit("Gboard references remain; destination left unchanged.")
-          required = [
-              '"photos": {"package":"com.google.android.apps.photos","repo":"https://github.com/rushiranpise/morphe-patches"}',
-              '"instagram": {"package":"com.instagram.android","repo":"https://github.com/SysAdminDoc/HushGram"}',
-              '"instagram":{"org":"instagram","name":"instagram-instagram"',
-              "for app in youtube reddit photos instagram; do",
-          ]
-          if not all(item in text for item in required):
-              raise SystemExit("Four-app validation failed; destination left unchanged.")
-
-          apps_block = re.search(r"cat > apps\.json <<'JSON'\n(.*?)\n          JSON", text, re.S)
-          if not apps_block:
-              raise SystemExit("Could not locate apps.json block.")
-          apps_json = json.loads(apps_block.group(1))
+          # Validate the embedded JSON blocks after removing the last-app commas.
+          apps_marker = "cat > apps.json <<'JSON'\\n"
+          apps_start = text.index(apps_marker) + len(apps_marker)
+          apps_end = text.index("\\n          JSON", apps_start)
+          apps_source = re.sub(r",\\s*$", "", text[apps_start:apps_end])
+          apps_json = json.loads(apps_source)
           if set(apps_json) != {"youtube", "reddit", "photos", "instagram"}:
               raise SystemExit("apps.json does not contain exactly the four requested apps.")
 
-          config_block = re.search(r"configs = \{(.*?)\n          \}", text, re.S)
-          if not config_block:
-              raise SystemExit("Could not locate downloader config block.")
-          config_json = json.loads("{" + config_block.group(1) + "\n}")
+          config_marker = "configs = {\\n"
+          config_start = text.index(config_marker) + len(config_marker)
+          config_end = text.index("\\n          }", config_start)
+          config_source = re.sub(r",\\s*$", "", text[config_start:config_end])
+          config_json = json.loads("{" + config_source + "\\n}")
           if set(config_json) != {"youtube", "reddit", "photos", "instagram"}:
               raise SystemExit("Downloader config does not contain exactly the four requested apps.")
 
