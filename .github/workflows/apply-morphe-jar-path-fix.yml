@@ -81,7 +81,9 @@ jobs:
 
           if ! git diff --cached --quiet; then
             git commit -m "Remove inherited multi-app patching framework"
-            git push origin HEAD:main
+            AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+            git -c "http.extraheader=AUTHORIZATION: basic $AUTH" push origin HEAD:main
+            unset AUTH
           fi
 
           # Remove the inherited release containing APKs for unrelated apps.
