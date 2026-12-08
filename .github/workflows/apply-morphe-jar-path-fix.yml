@@ -38,3 +38,18 @@ jobs:
             -H "X-GitHub-Api-Version: 2022-11-28" \
             https://api.github.com/repos/sodalime0509/Revanced-And-Revanced-Extended-Non-Root/contents/README.md \
             --data-binary @readme-body.json
+
+      - name: Disable inherited scheduled patch workflow
+        env:
+          GH_TOKEN: ${{ secrets.FORK_SECRETS_TOKEN }}
+          CONTENT: "bmFtZTogMi4gQ2hlY2sgbmV3IHBhdGNoCnBlcm1pc3Npb25zOiB3cml0ZS1hbGwKb246CiAgd29ya2Zsb3dfZGlzcGF0Y2g6Cgpqb2JzOgogIGNoZWNrOgogICAgbmFtZTogQ2hlY2sgc2NoZWR1bGVkIHBhdGNoIHJlbGVhc2VzCiAgICBydW5zLW9uOiB1YnVudHUtbGF0ZXN0CiAgICBlbnY6CiAgICAgIHJlcG9zaXRvcnk6ICR7eyBnaXRodWIucmVwb3NpdG9yeSB9fQogICAgICBHSF9UT0tFTjogJHt7IHNlY3JldHMuR0lUSFVCX1RPS0VOIH19CiAgICBzdGVwczoKICAgICAgLSBuYW1lOiBDaGVja291dAogICAgICAgIHVzZXM6IGFjdGlvbnMvY2hlY2tvdXRAdjYuMC4yCiAgICAgIC0gbmFtZTogQ2hlY2sgc2NoZWR1bGVkIHByb3ZpZGVycyBhbmQgc2VsZWN0IG1pc3Npbmcgb3Igb3V0ZGF0ZWQgQVBLcwogICAgICAgIGlkOiBzZWxlY3QKICAgICAgICBydW46IGJhc2ggc3JjL2V0Yy9jaS5zaAogICAgb3V0cHV0czoKICAgICAgb3JnczogJHt7IHN0ZXBzLnNlbGVjdC5vdXRwdXRzLm9yZ3MgfX0KCiAgUGF0Y2g6CiAgICBuYW1lOiBQYXRjaCBzZWxlY3RlZCBwcm92aWRlcnMKICAgIG5lZWRzOiBjaGVjawogICAgaWY6ICR7eyBuZWVkcy5jaGVjay5vdXRwdXRzLm9yZ3MgIT0gJ1tdJyAmJiBuZWVkcy5jaGVjay5vdXRwdXRzLm9yZ3MgIT0gJycgfX0KICAgIHVzZXM6IC4vLmdpdGh1Yi93b3JrZmxvd3MvbWFudWFsLXBhdGNoLnltbAogICAgc2VjcmV0czogaW5oZXJpdAogICAgd2l0aDoKICAgICAgb3JnczogJHt7IG5lZWRzLmNoZWNrLm91dHB1dHMub3JncyB9fQo="
+          OLD_SHA: "7be0bbfffc84f0f3de903a8264b484352a4f5a2e"
+        run: |
+          set -euo pipefail
+          jq -n --arg message "Disable inherited scheduled patch workflow" --arg content "$CONTENT" --arg sha "$OLD_SHA" --arg branch "main" '{message:$message,content:$content,sha:$sha,branch:$branch}' > ci-body.json
+          curl --fail-with-body --silent --show-error -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/sodalime0509/Revanced-And-Revanced-Extended-Non-Root/contents/.github/workflows/ci.yml \
+            --data-binary @ci-body.json
